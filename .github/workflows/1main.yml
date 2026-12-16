@@ -1,0 +1,71 @@
+name: Build nxnative Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      game_url:
+        description: 'Google Drive share link (or direct URL) to your Switch 2 .nup file'
+        required: true
+      romfs_mode:
+        description: 'separate (slim IPA, copy romfs.img to LiveContainer later) or bundled'
+        required: false
+        default: 'separate'
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Xcode Metal Toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install Homebrew & Python Dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install xcodegen zstd glslang
+          python -m pip install --upgrade pip
+          python -m pip install gdown lz4 "capstone>=5,<6" fonttools nsz zbic
+
+      - name: Download Switch 2 .nup from Google Drive
+        env:
+          GAME_URL: ${{ github.event.inputs.game_url }}
+        run: |
+          mkdir -p game_in build_out
+          gdown --fuzzy "$GAME_URL" -O game_in/game.nup
+          ls -lh game_in/game.nup
+
+      - name: Build Unsigned IPA
+        env:
+          ROMFS_MODE: ${{ github.event.inputs.romfs_mode }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "$ROMFS_MODE" = "separate" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --romfs separate"
+          fi
+          python3 scripts/build_ipa_from_nsp.py game_in/game.nup $EXTRA_ARGS -o build_out/nxnative.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxnative-unsigned-ipa
+          path: build_out/nxnative.ipa
